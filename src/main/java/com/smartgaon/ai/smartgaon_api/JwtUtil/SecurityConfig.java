@@ -70,7 +70,6 @@ public class SecurityConfig {
                         "/api/delete-account/**",
                         "/api/chat/**",
                         "/api/mandi/**",
-                        "/api/kisan-mitra/**",
                         "/api/fertilizer/**"
 
                 ).permitAll()

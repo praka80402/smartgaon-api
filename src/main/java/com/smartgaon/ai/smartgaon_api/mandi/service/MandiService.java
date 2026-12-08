@@ -5,6 +5,8 @@ import com.smartgaon.ai.smartgaon_api.mandi.entity.MandiRate;
 import com.smartgaon.ai.smartgaon_api.mandi.repository.MandiRateRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
@@ -19,6 +21,9 @@ import java.util.stream.Collectors;
 public class MandiService {
 
     private final MandiRateRepository repository;
+
+    @Value("${data.gov.api.key:}")
+    private String configuredDataGovApiKey;
 
     private static final Map<String, String> COMMODITY_HI_MAP = Map.ofEntries(
             Map.entry("wheat", "गेहूं"),
@@ -369,7 +374,12 @@ public class MandiService {
     @SuppressWarnings("unchecked")
     public Map<String, Object> syncGovtMandiData(String apiKey, Integer limit) {
         Map<String, Object> result = new HashMap<>();
-        String effectiveKey = (apiKey != null && !apiKey.isBlank()) ? apiKey : "579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b";
+        String effectiveKey = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : configuredDataGovApiKey;
+        if (effectiveKey == null || effectiveKey.isBlank()) {
+            result.put("status", "ERROR");
+            result.put("message", "data.gov.in API key is not configured");
+            return result;
+        }
         int effectiveLimit = (limit != null && limit > 0) ? limit : 50;
 
         String url = String.format(
@@ -378,7 +388,10 @@ public class MandiService {
         );
 
         try {
-            RestTemplate restTemplate = new RestTemplate();
+            SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+            factory.setConnectTimeout(5000);
+            factory.setReadTimeout(15000);
+            RestTemplate restTemplate = new RestTemplate(factory);
             Map<String, Object> response = restTemplate.getForObject(url, Map.class);
 
             if (response != null && response.containsKey("records")) {
