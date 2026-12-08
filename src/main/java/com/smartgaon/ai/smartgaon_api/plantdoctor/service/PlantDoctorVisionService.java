@@ -19,9 +19,9 @@ import java.util.Set;
 public class PlantDoctorVisionService {
 
     private static final List<String> GEMINI_VISION_MODELS = List.of(
-            "gemini-3.5-flash-lite",
             "gemini-3.5-flash",
-            "gemini-flash-latest"
+            "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest"
     );
 
     private static final Set<String> ALLOWED_MIME_TYPES = Set.of(
@@ -43,7 +43,7 @@ public class PlantDoctorVisionService {
     public PlantDoctorVisionService() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
-        factory.setReadTimeout(25000);
+        factory.setReadTimeout(18000);
         this.restTemplate = new RestTemplate(factory);
     }
 
@@ -140,34 +140,41 @@ public class PlantDoctorVisionService {
                 : "Crop auto-detection is enabled.";
 
         return "You are a Senior Plant Pathologist and ICAR Agronomist for SmartGaon Kisan Mitra.\n"
-                + "Examine this image with utmost precision.\n"
+                + "Examine this image carefully from first principles based purely on visible botanical details.\n"
                 + targetCropHint + "\n\n"
-                + "CRITICAL FIRST STEP - PLANT VS NON-PLANT VALIDATION:\n"
-                + "Check carefully if this image actually shows an agricultural plant, crop, plant leaf, plant disease, flower, fruit, vegetable, tree, crop stem, or agricultural specimen.\n"
-                + "- If this image is NOT a plant, leaf, fruit, or agricultural crop (for example: human face, selfie, people, animal, pet, vehicle, car, bike, road, sky/landscape without close-up crop, computer, phone, electronic gadget, furniture, room, clothing, shoe, paper, currency, document, cooked dish/food, building, or any non-plant object):\n"
-                + "  You MUST return JSON with \"isPlant\": false.\n"
-                + "  Describe briefly what is actually in the image in \"detectedSubject_en\", \"detectedSubject_hi\", and \"detectedSubject_mr\" (e.g. \"People taking a selfie in front of a car\").\n"
-                + "  Explain clearly why it cannot be diagnosed as a plant in \"notPlantReason_en\", \"notPlantReason_hi\", and \"notPlantReason_mr\".\n"
-                + "  Set \"disease_en\", \"crop_en\", \"disease_hi\", \"crop_hi\", \"disease_mr\", \"crop_mr\" to \"\".\n\n"
-                + "- ONLY if this image IS clearly a plant, leaf, crop, fruit, or agricultural specimen:\n"
-                + "  You MUST return JSON with \"isPlant\": true.\n"
-                + "  Identify:\n"
-                + "  1. Exact Crop name (English, Hindi, Marathi)\n"
-                + "  2. Exact Disease/Pest name (English, Hindi, Marathi)\n"
-                + "  3. Severity level: \"critical\", \"high\", or \"moderate\"\n"
-                + "  4. AI confidence (e.g. \"96.4%\")\n"
-                + "  5. Necrosis/affected area percentage (integer 15 to 65)\n"
-                + "  6. Diagnostic symptoms (English, Hindi, Marathi)\n"
-                + "  7. Organic/biological treatments (English, Hindi, Marathi)\n"
-                + "  8. Chemical fungicide/insecticide spray with exact dose (English, Hindi, Marathi)\n"
-                + "  9. Home / Domestic remedies (zero cost farm remedies like sour buttermilk, cow urine, wood ash) (English, Hindi, Marathi)\n"
-                + "  10. dosePerLiter numeric value (e.g. 0.5 or 2.0) and unit (\"ml\" or \"g\")\n"
-                + "  11. estimatedCostInr integer estimate (typical Indian retail price in INR for the chemical/bio pack for 1 acre, e.g. 250 to 650)\n"
-                + "  12. Precautions & ideal spray time (English, Hindi, Marathi)\n"
-                + "  13. Single emoji icon (e.g. 🍆, 🍚, 🌾, 🍅, 🥔, 🌶️, 🧅, etc.)\n\n"
-                + "Return ONLY valid JSON matching this schema without any backticks or markdown:\n"
+                + "CRITICAL STEP 1 - PLANT VS NON-PLANT VALIDATION:\n"
+                + "Check if this image actually shows a plant, crop, leaf, stem, flower, fruit, vegetable, seedling, or farm crop canopy.\n"
+                + "- Ignore small incidental background elements if a plant/crop is clearly the primary subject, BUT if the primary subject is NOT a plant/crop (e.g., people/selfie, animal/pet, car/vehicle, road/sky landscape, screen/UI screenshot, document, building, furniture, cooked meal, or object):\n"
+                + "  Return JSON with \"isPlant\": false.\n"
+                + "  Describe briefly what is actually visible in \"detectedSubject_en\", \"detectedSubject_hi\", and \"detectedSubject_mr\".\n"
+                + "  Explain why it cannot be diagnosed as a plant in \"notPlantReason_en\", \"notPlantReason_hi\", and \"notPlantReason_mr\".\n"
+                + "  Set \"isHealthy\": false, \"disease_en\": \"\", \"crop_en\": \"\", \"disease_hi\": \"\", \"crop_hi\": \"\", \"disease_mr\": \"\", \"crop_mr\": \"\".\n\n"
+                + "- ONLY if this image IS clearly a plant, leaf, crop, or fruit:\n"
+                + "  Return JSON with \"isPlant\": true.\n"
+                + "  First check whether the plant is HEALTHY or DISEASED/PEST-AFFECTED:\n"
+                + "  * If the leaves/plant look healthy with no disease lesions, spots, rot, curl, blight, or pest damage:\n"
+                + "    Set \"isHealthy\": true, \"severityLevel\": \"healthy\", \"necrosisArea\": 0, \"estimatedCostInr\": 0, \"dosePerLiter\": 0,\n"
+                + "    \"disease_en\": \"Healthy Plant (No Disease Detected)\", \"disease_hi\": \"स्वस्थ पौधा (कोई रोग नहीं)\", \"disease_mr\": \"निरोगी पीक (रोग आढळला नाही)\",\n"
+                + "    \"severity_en\": \"Healthy\", \"severity_hi\": \"स्वस्थ (Healthy)\", \"severity_mr\": \"निरोगी (Healthy)\",\n"
+                + "    and provide preventive/nutrition care tips in organic/chemical/home fields (no toxic fungicides).\n"
+                + "  * If a visible disease, nutrient deficiency, or pest injury IS present, set \"isHealthy\": false and identify:\n"
+                + "    1. Exact Crop name visible in the photo (English, Hindi, Marathi)\n"
+                + "    2. Exact Disease/Deficiency/Pest name matching the visible lesions/spots/curls (English, Hindi, Marathi)\n"
+                + "    3. Severity level: \"critical\", \"high\", or \"moderate\"\n"
+                + "    4. Realistic AI confidence percentage string (e.g. \"94.2%\")\n"
+                + "    5. Visible affected/necrotic area percentage integer (5 to 75; 0 if healthy)\n"
+                + "    6. Specific observed visual symptoms (spot color, rings, curl, powder, insect) in English, Hindi, Marathi\n"
+                + "    7. Organic/biological treatments (English, Hindi, Marathi)\n"
+                + "    8. Recommended ICAR scientific chemical spray & exact dose (English, Hindi, Marathi)\n"
+                + "    9. Home / Domestic farm remedies (English, Hindi, Marathi)\n"
+                + "    10. dosePerLiter numeric value (e.g. 1.5 or 2.0) and unit (\"ml\" or \"g\")\n"
+                + "    11. estimatedCostInr integer estimate (typical Indian retail cost in INR for 1 acre pack, e.g. 250 to 650; 0 if healthy)\n"
+                + "    12. Precautions & ideal spray time (English, Hindi, Marathi)\n"
+                + "    13. Single matching emoji icon (e.g. 🌱, 🍅, 🥔, 🌾, 🍚, 🍆, 🌶️, 🧅, 🥭)\n\n"
+                + "Return ONLY valid JSON matching this schema without markdown backticks:\n"
                 + "{\n"
                 + "  \"isPlant\": true,\n"
+                + "  \"isHealthy\": false,\n"
                 + "  \"detectedSubject_en\": \"string or null\",\n"
                 + "  \"detectedSubject_hi\": \"string or null\",\n"
                 + "  \"detectedSubject_mr\": \"string or null\",\n"
@@ -185,8 +192,8 @@ public class PlantDoctorVisionService {
                 + "  \"severity_en\": \"Critical\",\n"
                 + "  \"severity_hi\": \"अत्यधिक गंभीर (Critical)\",\n"
                 + "  \"severity_mr\": \"अति तीव्र (Critical)\",\n"
-                + "  \"confidence\": \"98.6%\",\n"
-                + "  \"necrosisArea\": 32,\n"
+                + "  \"confidence\": \"94.5%\",\n"
+                + "  \"necrosisArea\": 28,\n"
                 + "  \"symptoms_en\": \"string\",\n"
                 + "  \"symptoms_hi\": \"string\",\n"
                 + "  \"symptoms_mr\": \"string\",\n"
@@ -199,13 +206,13 @@ public class PlantDoctorVisionService {
                 + "  \"home_en\": \"string\",\n"
                 + "  \"home_hi\": \"string\",\n"
                 + "  \"home_mr\": \"string\",\n"
-                + "  \"dosePerLiter\": 1.0,\n"
+                + "  \"dosePerLiter\": 1.5,\n"
                 + "  \"unit\": \"ml\",\n"
                 + "  \"estimatedCostInr\": 350,\n"
                 + "  \"precautions_en\": \"string\",\n"
                 + "  \"precautions_hi\": \"string\",\n"
                 + "  \"precautions_mr\": \"string\",\n"
-                + "  \"icon\": \"🍆\"\n"
+                + "  \"icon\": \"🌱\"\n"
                 + "}";
     }
 }
