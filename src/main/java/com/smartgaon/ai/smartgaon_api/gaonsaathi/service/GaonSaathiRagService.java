@@ -65,8 +65,19 @@ public class GaonSaathiRagService {
     @Autowired(required = false)
     private MandiRateRepository mandiRateRepository;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    @Value("${groq.model:openai/gpt-oss-20b}")
+    private String groqModel;
+
+    private final RestTemplate restTemplate = createRestTemplateWithTimeout();
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private static RestTemplate createRestTemplateWithTimeout() {
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(2000);
+        factory.setReadTimeout(8000);
+        return new RestTemplate(factory);
+    }
 
     // ==========================================
     // 1. SMART IN-MEMORY QUERY CACHE (TTL = 15m)
@@ -86,7 +97,15 @@ public class GaonSaathiRagService {
         }
     }
 
-    private final Map<String, CacheEntry> queryCache = new ConcurrentHashMap<>();
+    private static final int MAX_CACHE_SIZE = 5000;
+    private final Map<String, CacheEntry> queryCache = Collections.synchronizedMap(
+            new LinkedHashMap<String, CacheEntry>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CacheEntry> eldest) {
+                    return size() > MAX_CACHE_SIZE;
+                }
+            }
+    );
     private static final long CACHE_TTL_MS = 15 * 60 * 1000L; // 15 minutes
     private static final Pattern ROUTE_TAG_PATTERN = Pattern.compile("\\[ROUTE:\\s*([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
 
@@ -106,7 +125,7 @@ public class GaonSaathiRagService {
         String cacheKey = detectedLang + "::" + normalizeForCache(lowerQuery);
         CacheEntry cached = queryCache.get(cacheKey);
         if (cached != null && !cached.isExpired(CACHE_TTL_MS)) {
-            System.out.println("[GaonSaathi RAG] Cache HIT for key: " + cacheKey);
+            // Return cached response without logging user query (S7)
             return cached.response;
         }
 
@@ -312,9 +331,6 @@ public class GaonSaathiRagService {
         // 10. Store in Cache for 0-token instant reuse
         if (cleanReply != null && !cleanReply.isEmpty()) {
             queryCache.put(cacheKey, new CacheEntry(response));
-            if (queryCache.size() > 2000) {
-                queryCache.clear(); // Safe eviction
-            }
         }
 
         return response;
@@ -937,8 +953,8 @@ public class GaonSaathiRagService {
                         int count = 0;
                         for (Job j : jobs) {
                             if (count++ >= 4) break;
-                            sb.append("- ").append(j.getTitle()).append(" in ").append(j.getLocation())
-                              .append(" (Salary: ").append(j.getSalaryRange()).append(")\n");
+                            sb.append("- ").append(sanitizeUserField(j.getTitle())).append(" in ").append(sanitizeUserField(j.getLocation()))
+                              .append(" (Salary: ").append(sanitizeUserField(j.getSalaryRange())).append(")\n");
                         }
                     }
                 }
@@ -970,8 +986,8 @@ public class GaonSaathiRagService {
                         int count = 0;
                         for (BusinessPost b : businesses) {
                             if (count++ >= 4) break;
-                            sb.append("- ").append(b.getTitle())
-                              .append(b.getLocation() != null ? " (" + b.getLocation() + ")" : "")
+                            sb.append("- ").append(sanitizeUserField(b.getTitle()))
+                              .append(b.getLocation() != null ? " (" + sanitizeUserField(b.getLocation()) + ")" : "")
                               .append("\n");
                         }
                     }
@@ -1018,8 +1034,23 @@ public class GaonSaathiRagService {
         return sb.toString();
     }
 
+    private String sanitizeUserField(String val) {
+        if (val == null) return "";
+        String cleaned = val.replaceAll("(?i)https?://\\S+", "")
+                            .replaceAll("\\b\\d{10,12}\\b", "")
+                            .replaceAll("(?i)\\[ROUTE:[^\\]]*\\]", "")
+                            .replaceAll("[\\r\\n]+", " ")
+                            .trim();
+        return cleaned.length() > 100 ? cleaned.substring(0, 100) : cleaned;
+    }
+
+    private String maskSensitiveNumbers(String text) {
+        if (text == null) return "";
+        return text.replaceAll("\\b\\d{10,12}\\b", "XXXX");
+    }
+
     /**
-     * Calls Groq AI with Fast Model (qwen/qwen3.8-27b) and Token Cap (160 max tokens)
+     * Calls Groq AI with configured model and Token Cap (160 max tokens)
      */
     private String callGroqApi(String systemPrompt, String userQuery) {
         String effectiveKey = (groqApiKey != null && !groqApiKey.trim().isEmpty())
@@ -1038,7 +1069,7 @@ public class GaonSaathiRagService {
             headers.set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
 
             Map<String, Object> requestBody = new HashMap<>();
-            requestBody.put("model", "qwen/qwen3.8-27b");
+            requestBody.put("model", groqModel);
 
             List<Map<String, String>> messages = new ArrayList<>();
             Map<String, String> sysMsg = new HashMap<>();
@@ -1048,7 +1079,7 @@ public class GaonSaathiRagService {
 
             Map<String, String> usrMsg = new HashMap<>();
             usrMsg.put("role", "user");
-            usrMsg.put("content", userQuery);
+            usrMsg.put("content", maskSensitiveNumbers(userQuery));
             messages.add(usrMsg);
 
             requestBody.put("messages", messages);
@@ -1076,11 +1107,11 @@ public class GaonSaathiRagService {
     private String buildSafeFallbackReply(String lang, String route) {
         if (route != null && route.contains("tab=mandi")) {
             if ("mr".equalsIgnoreCase(lang)) {
-                return "शासकीय कृषी उत्पन्न बाजार समिती (APMC) नुसार आज भाताचा (धान) सरासरी भाव ₹२,३००/क्विंटल (हमीभाव ₹२,३००), गहू ₹२,४२५/क्विंटल (हमीभाव ₹२,४२५) आणि हरभरा ₹६,१५०/क्विंटल आहे. थेट बाजारभाव पाहण्यासाठी खालील बटणावर क्लिक करा.";
+                return "सध्या AI सेवा उपलब्ध नाही. आजचे ताजे बाजारभाव पाहण्यासाठी खालील बटणावर क्लिक करा.";
             } else if ("en".equalsIgnoreCase(lang)) {
-                return "According to official APMC benchmarks, today's Modal Price for Paddy is ₹2,300/Quintal (MSP ₹2,300), Wheat ₹2,425/Quintal (MSP ₹2,425), and Chickpea ₹6,150/Quintal. Click below to view the live Mandi Rates explorer.";
+                return "AI service is currently unavailable. Click the button below to view today's live Mandi rates.";
             } else {
-                return "सरकारी मंडी और APMC के अनुसार आज धान का मॉडल भाव ₹2,300 प्रति क्विंटल (सरकारी MSP ₹2,300), गेहूं ₹2,425/क्विंटल (MSP ₹2,425), चना ₹6,150/क्विंटल और सरसों ₹5,680/क्विंटल है। सभी फसलों के लाइव भाव देखने के लिए नीचे दिए गए बटन पर क्लिक करें।";
+                return "अभी AI सेवा उपलब्ध नहीं है। आज के ताज़ा मंडी भाव देखने के लिए नीचे दिए गए बटन पर क्लिक करें।";
             }
         }
         if ("mr".equalsIgnoreCase(lang)) {

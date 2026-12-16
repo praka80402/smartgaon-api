@@ -424,8 +424,6 @@ public class MandiService {
                         item.setMinPrice(minPrice);
                         item.setMaxPrice(maxPrice);
                         item.setModalPrice(modalPrice);
-                        item.setMsp(modalPrice);
-                        item.setPriceChange("+₹" + (new Random().nextInt(40) + 10) + " today");
                         item.setArrivalDate(arrivalDate);
                         item.setSource("AGMARKNET_LIVE");
 
