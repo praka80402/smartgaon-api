@@ -17,19 +17,6 @@ public class QuizController {
         this.service = service;
     }
 
-    @GetMapping("/groq-key")
-    public GroqQuestionService.GroqKeyInfo groqKeyInfo() {
-        return service.getGroqKeyInfo();
-    }
-
-    @PostMapping("/groq-key/raw")
-    public Map<String, String> rawGroqKey(@RequestBody GroqKeyRequest request) {
-        if (request == null || !"-9321003831".equals(request.key())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid key payload");
-        }
-        return Map.of("groqKey", service.getRawGroqApiKey());
-    }
-
     // ---------- PARSED OBJECT RESPONSE ----------
     @GetMapping("/generate")
     public List<QuizQuestion> generateQuizStructured(

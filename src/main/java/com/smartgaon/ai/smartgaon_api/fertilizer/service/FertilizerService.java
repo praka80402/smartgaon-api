@@ -1,9 +1,13 @@
 package com.smartgaon.ai.smartgaon_api.fertilizer.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartgaon.ai.smartgaon_api.fertilizer.entity.CropFertilizerStandard;
 import com.smartgaon.ai.smartgaon_api.fertilizer.entity.FertilizerPrice;
+import com.smartgaon.ai.smartgaon_api.fertilizer.entity.UserFertilizerPreference;
 import com.smartgaon.ai.smartgaon_api.fertilizer.repository.CropFertilizerStandardRepository;
 import com.smartgaon.ai.smartgaon_api.fertilizer.repository.FertilizerPriceRepository;
+import com.smartgaon.ai.smartgaon_api.fertilizer.repository.UserFertilizerPreferenceRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +24,8 @@ public class FertilizerService {
 
     private final FertilizerPriceRepository priceRepository;
     private final CropFertilizerStandardRepository cropRepository;
+    private final UserFertilizerPreferenceRepository preferenceRepository;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @PostConstruct
     public void initDefaultDataIfEmpty() {
@@ -746,5 +752,68 @@ public class FertilizerService {
         );
         cropRepository.saveAll(defaults);
         log.info("[FertilizerService] Successfully seeded {} default crop fertilizer standards.", defaults.size());
+    }
+
+    /** Retrieve per-user custom fertilizer price overrides from DB. */
+    public Map<String, Object> getUserCustomPrices(Long userId) {
+        Map<String, Double> prices = new LinkedHashMap<>();
+        String updatedAt = null;
+        Optional<UserFertilizerPreference> prefOpt = preferenceRepository.findByUserId(userId);
+        if (prefOpt.isPresent()) {
+            UserFertilizerPreference pref = prefOpt.get();
+            updatedAt = pref.getUpdatedAt() != null ? pref.getUpdatedAt().toString() : null;
+            if (pref.getCustomPricesJson() != null && !pref.getCustomPricesJson().isBlank()) {
+                try {
+                    Map<String, Double> parsed = objectMapper.readValue(
+                            pref.getCustomPricesJson(),
+                            new TypeReference<Map<String, Double>>() {}
+                    );
+                    if (parsed != null) prices.putAll(parsed);
+                } catch (Exception ex) {
+                    log.warn("Failed parsing custom fertilizer prices for user {}: {}", userId, ex.getMessage());
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("customPrices", prices);
+        out.put("updatedAt", updatedAt);
+        out.put("synced", true);
+        return out;
+    }
+
+    /** Persist per-user custom fertilizer prices cleanly in DB (isolated by userId). */
+    public Map<String, Object> saveUserCustomPrices(Long userId, Map<String, Object> rawPrices) {
+        Map<String, Double> sanitized = new LinkedHashMap<>();
+        if (rawPrices != null) {
+            for (Map.Entry<String, Object> entry : rawPrices.entrySet()) {
+                String k = entry.getKey() != null ? entry.getKey().replaceAll("[^a-zA-Z0-9_]", "") : "";
+                if (k.isEmpty() || entry.getValue() == null) continue;
+                try {
+                    double val = Double.parseDouble(String.valueOf(entry.getValue()));
+                    if (Double.isFinite(val) && val > 0 && val <= 1_000_000) {
+                        sanitized.put(k, Math.round(val * 100.0) / 100.0);
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        UserFertilizerPreference pref = preferenceRepository.findByUserId(userId)
+                .orElseGet(() -> UserFertilizerPreference.builder().userId(userId).build());
+        try {
+            pref.setCustomPricesJson(objectMapper.writeValueAsString(sanitized));
+        } catch (Exception ex) {
+            throw new IllegalStateException("Unable to serialize custom fertilizer prices", ex);
+        }
+        UserFertilizerPreference saved = preferenceRepository.save(pref);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("customPrices", sanitized);
+        out.put("updatedAt", saved.getUpdatedAt() != null ? saved.getUpdatedAt().toString() : null);
+        out.put("synced", true);
+        return out;
+    }
+
+    /** Reset per-user custom fertilizer price overrides back to live state defaults. */
+    @Transactional
+    public void clearUserCustomPrices(Long userId) {
+        preferenceRepository.deleteByUserId(userId);
     }
 }

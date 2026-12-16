@@ -46,7 +46,6 @@ public class SecurityConfig {
 
     // Baki tumhare public wale
     "/api/public/**",
-    "/api/quiz/groq-key/raw",
     "/api/event-banners/section/LANDING_BANNER",
     "/api/event-banners/**",
     "/api/events",

@@ -4,7 +4,9 @@ import com.smartgaon.ai.smartgaon_api.fertilizer.entity.CropFertilizerStandard;
 import com.smartgaon.ai.smartgaon_api.fertilizer.entity.FertilizerPrice;
 import com.smartgaon.ai.smartgaon_api.fertilizer.service.FertilizerService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -74,6 +76,54 @@ public class FertilizerController {
         Double newPrice = Double.valueOf(body.get("price").toString());
         String source = body.containsKey("source") ? body.get("source").toString() : null;
         return ResponseEntity.ok(fertilizerService.updatePrice(itemKey, newPrice, source));
+    }
+
+    private Long resolveUserId(Authentication authentication) {
+        if (authentication == null || authentication.getPrincipal() == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(authentication.getPrincipal()));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** GET /api/kisan-mitra/fertilizer/custom-prices — user-scoped custom fertilizer rates. */
+    @GetMapping("/custom-prices")
+    public ResponseEntity<?> getUserCustomPrices(Authentication authentication) {
+        Long userId = resolveUserId(authentication);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+        return ResponseEntity.ok(fertilizerService.getUserCustomPrices(userId));
+    }
+
+    /** PUT /api/kisan-mitra/fertilizer/custom-prices — save user-scoped custom fertilizer rates. */
+    @SuppressWarnings("unchecked")
+    @PutMapping("/custom-prices")
+    public ResponseEntity<?> saveUserCustomPrices(
+            Authentication authentication,
+            @RequestBody Map<String, Object> body
+    ) {
+        Long userId = resolveUserId(authentication);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+        Object raw = body != null && body.containsKey("customPrices") ? body.get("customPrices") : body;
+        Map<String, Object> pricesMap = raw instanceof Map ? (Map<String, Object>) raw : Map.of();
+        return ResponseEntity.ok(fertilizerService.saveUserCustomPrices(userId, pricesMap));
+    }
+
+    /** DELETE /api/kisan-mitra/fertilizer/custom-prices — reset user's custom fertilizer rates. */
+    @DeleteMapping("/custom-prices")
+    public ResponseEntity<?> clearUserCustomPrices(Authentication authentication) {
+        Long userId = resolveUserId(authentication);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+        fertilizerService.clearUserCustomPrices(userId);
+        return ResponseEntity.ok(Map.of("success", true));
     }
 
     /**

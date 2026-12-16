@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.smartgaon.ai.smartgaon_api.plantdoctor.dto.PlantDoctorAnalyzeRequest;
 import com.smartgaon.ai.smartgaon_api.plantdoctor.entity.PlantDiagnosisRecord;
 import com.smartgaon.ai.smartgaon_api.plantdoctor.repository.PlantDiagnosisRepository;
+import com.smartgaon.ai.smartgaon_api.plantdoctor.service.PlantDoctorCatalogService;
 import com.smartgaon.ai.smartgaon_api.plantdoctor.service.PlantDoctorVisionService;
+import com.smartgaon.ai.smartgaon_api.s3.S3Service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -26,7 +28,18 @@ public class PlantDoctorController {
     private static final int MAX_THUMBNAIL_CHARS = 300_000;
 
     private final PlantDoctorVisionService visionService;
+    private final PlantDoctorCatalogService catalogService;
     private final PlantDiagnosisRepository diagnosisRepository;
+    private final S3Service s3Service;
+
+    /** GET /api/kisan-mitra/plant-doctor/catalog — crop/disease sample catalog from DB. */
+    @GetMapping("/catalog")
+    public ResponseEntity<Map<String, Object>> getDiseaseCatalog() {
+        return ResponseEntity.ok(Map.of(
+                "items", catalogService.getCatalog(),
+                "synced", true
+        ));
+    }
 
     private Long resolveUserId(Authentication authentication) {
         if (authentication == null || authentication.getPrincipal() == null) {
@@ -112,7 +125,13 @@ public class PlantDoctorController {
         }
 
         String rawImage = body.get("image") != null ? String.valueOf(body.get("image")) : null;
-        if (rawImage != null && (rawImage.startsWith("blob:") || rawImage.length() > MAX_THUMBNAIL_CHARS)) {
+        if (rawImage != null && rawImage.startsWith("data:image/")) {
+            try {
+                rawImage = s3Service.uploadBase64File(rawImage, "plant_doctor");
+            } catch (Exception e) {
+                rawImage = null;
+            }
+        } else if (rawImage != null && (rawImage.startsWith("blob:") || rawImage.length() > MAX_THUMBNAIL_CHARS)) {
             rawImage = null;
         }
 

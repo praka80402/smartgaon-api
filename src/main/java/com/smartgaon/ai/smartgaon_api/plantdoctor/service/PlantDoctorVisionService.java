@@ -18,7 +18,7 @@ import java.util.Set;
 @Slf4j
 public class PlantDoctorVisionService {
 
-    private static final List<String> GEMINI_VISION_MODELS = List.of(
+    private static final List<String> DEFAULT_GEMINI_VISION_MODELS = List.of(
             "gemini-3.5-flash",
             "gemini-3.5-flash-lite",
             "gemini-flash-lite-latest"
@@ -37,8 +37,22 @@ public class PlantDoctorVisionService {
     @Value("${gemini.api.key:}")
     private String geminiApiKey;
 
+    @Value("${gemini.vision.models:gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest}")
+    private String configuredVisionModels;
+
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private List<String> resolveVisionModels() {
+        if (configuredVisionModels == null || configuredVisionModels.isBlank()) {
+            return DEFAULT_GEMINI_VISION_MODELS;
+        }
+        List<String> parsed = java.util.Arrays.stream(configuredVisionModels.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        return parsed.isEmpty() ? DEFAULT_GEMINI_VISION_MODELS : parsed;
+    }
 
     public PlantDoctorVisionService() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
@@ -101,7 +115,7 @@ public class PlantDoctorVisionService {
         headers.set("x-goog-api-key", key);
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
-        for (String modelName : GEMINI_VISION_MODELS) {
+        for (String modelName : resolveVisionModels()) {
             String url = "https://generativelanguage.googleapis.com/v1beta/models/" + modelName + ":generateContent";
             try {
                 ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
