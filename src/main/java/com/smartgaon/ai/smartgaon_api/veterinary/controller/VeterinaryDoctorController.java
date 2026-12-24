@@ -4,6 +4,7 @@ import com.smartgaon.ai.smartgaon_api.s3.S3Service;
 import com.smartgaon.ai.smartgaon_api.veterinary.entity.VeterinaryDoctor;
 import com.smartgaon.ai.smartgaon_api.veterinary.repository.VeterinaryDoctorRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -19,6 +20,15 @@ public class VeterinaryDoctorController {
 
     private final VeterinaryDoctorRepository repository;
     private final S3Service s3Service;
+
+    @Value("${app.vet.s3-folder:veterinary_doctors}")
+    private String vetS3Folder;
+
+    @Value("${app.vet.default-request-status:PENDING}")
+    private String defaultRequestStatus;
+
+    @Value("${app.vet.default-service-scope:STATE}")
+    private String defaultServiceScope;
 
     private Long resolveUserId(Authentication authentication) {
         if (authentication == null || authentication.getPrincipal() == null) {
@@ -65,7 +75,7 @@ public class VeterinaryDoctorController {
         String photoUrl = str(body, "photoUrl");
         if (photoUrl.startsWith("data:image/")) {
             try {
-                photoUrl = s3Service.uploadBase64File(photoUrl, "veterinary_doctors");
+                photoUrl = s3Service.uploadBase64File(photoUrl, vetS3Folder);
             } catch (Exception e) {
                 photoUrl = "";
             }
@@ -73,7 +83,7 @@ public class VeterinaryDoctorController {
 
         String scope = str(body, "serviceScope").toUpperCase();
         if (!"ALL_INDIA".equals(scope)) {
-            scope = "STATE";
+            scope = defaultServiceScope;
         }
 
         VeterinaryDoctor doc = VeterinaryDoctor.builder()
@@ -92,7 +102,7 @@ public class VeterinaryDoctorController {
                 .availableTimings(str(body, "availableTimings"))
                 .serviceScope(scope)
                 .photoUrl(photoUrl.isEmpty() ? null : photoUrl)
-                .status("PENDING")
+                .status(defaultRequestStatus)
                 .submittedByUserId(userId)
                 .isActive(true)
                 .build();
